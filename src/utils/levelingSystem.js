@@ -16,10 +16,9 @@ export const flushLevelingData = store.flush;
 export const MESSAGE_XP_COOLDOWN_MS = rewardSettings.messageCooldownMs;
 export const MESSAGE_XP = rewardSettings.messageXP;
 
-export const addXP = (userId, xpGained = MESSAGE_XP, { beforeCommit, rewardId, messageAt } = {}) => store.update(async (users) => {
+export const addXP = (userId, xpGained = MESSAGE_XP, { beforeCommit, rewardId, messageAt } = {}) => store.updateEntry(userId, async entry => {
   if (!Number.isSafeInteger(xpGained) || xpGained < 0) throw new Error('Invalid XP amount');
-  users[userId] ??= { xp: 0, level: 1 };
-  const user = users[userId];
+  const user = entry.value ??= { xp: 0, level: 1 };
   const onCooldown = messageAt !== undefined && user.lastMessageXPAt !== undefined &&
     messageAt - user.lastMessageXPAt < MESSAGE_XP_COOLDOWN_MS;
   const awarded = !onCooldown && !(rewardId && user.rewardIds?.[rewardId]);
@@ -40,20 +39,15 @@ export const addXP = (userId, xpGained = MESSAGE_XP, { beforeCommit, rewardId, m
 export const addMessageXP = (userId, now = Date.now()) => addXP(userId, MESSAGE_XP, { messageAt: now });
 
 export const getUserLevel = async (userId) => {
-  const user = (await store.read())[userId];
+  const user = await store.readEntry(userId);
   if (user) return progress(user);
-
-  // Initialize a new user once; viewing an existing user must not schedule a save.
-  return store.update((users) => {
-    users[userId] ??= { xp: 0, level: 1 };
-    return progress(users[userId]);
-  });
+  return store.updateEntry(userId, entry => progress(entry.value ??= { xp: 0, level: 1 }));
 };
 
 export const getLevelLeaderboard = async (limit = 10) => Object.entries(await store.read())
-  .map(([id, user]) => [id, progress(user)])
-  .sort(([, a], [, b]) => b.level - a.level || b.xp - a.xp)
-  .slice(0, limit);
+  .sort(([, a], [, b]) => b.xp - a.xp)
+  .slice(0, limit)
+  .map(([id, user]) => [id, progress(user)]);
 
 // Level-based role configuration
 export const LEVEL_ROLES = {
@@ -65,11 +59,9 @@ export const LEVEL_ROLES = {
   25: "The Master Baiter"
 };
 
-// Get role name for level
+const roleThresholds = Object.keys(LEVEL_ROLES).map(Number).sort((a, b) => b - a);
 export const getRoleForLevel = (level) => {
-  const levelKeys = Object.keys(LEVEL_ROLES).map(Number).sort((a, b) => b - a);
-  
-  for (const requiredLevel of levelKeys) {
+  for (const requiredLevel of roleThresholds) {
     if (level >= requiredLevel) {
       return LEVEL_ROLES[requiredLevel];
     }

@@ -18,21 +18,20 @@ const command = {
         .setDescription('Top 10 users by level and XP')
         .setTimestamp();
       
-      let description = '';
-      for (let i = 0; i < sortedUsers.length; i++) {
-        const [userId, stats] = sortedUsers[i];
+      // The top ten lookups can run together. Promise.all keeps ranking order.
+      const lines = await Promise.all(sortedUsers.map(async ([userId, stats], i) => {
         const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
         const roleName = getRoleForLevel(stats.level);
-        
+        let username = 'Unknown User';
         try {
-          const user = await interaction.client.users.fetch(userId);
-          description += `${medal} **${user.username}** - Level ${stats.level} (${stats.xp} XP) - *${roleName}*\n`;
-        } catch (error) {
-          description += `${medal} **Unknown User** - Level ${stats.level} (${stats.xp} XP) - *${roleName}*\n`;
+          username = (await interaction.client.users.fetch(userId)).username;
+        } catch {
+          // Keep the rank even if Discord cannot resolve a former member.
         }
-      }
-      
-      embed.setDescription(description || 'No users found.');
+        return `${medal} **${username}** - Level ${stats.level} (${stats.xp} XP) - *${roleName}*`;
+      }));
+
+      embed.setDescription(lines.join('\n') || 'No users found.');
       
       await interaction.editReply({ embeds: [embed] });
     } catch (error) {

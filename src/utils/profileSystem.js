@@ -12,7 +12,7 @@ export const createProfileSystem = file => {
   return {
     initialize: store.initialize,
     flush: store.flush,
-    get: async id => (await store.read())[userKey(id)] ?? {},
+    get: async id => (await store.readEntry(userKey(id))) ?? {},
     set: async (id, changes = {}) => {
       const key = userKey(id);
       if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) {
@@ -25,18 +25,18 @@ export const createProfileSystem = file => {
         }
         values[game] = name.trim();
       }
-      return store.update(profiles => profiles[key] = { ...profiles[key], ...values });
+      return store.updateEntry(key, entry => entry.value = { ...entry.value, ...values });
     },
     clear: async (id, game) => {
       const key = userKey(id);
       if (game !== 'all' && !Object.hasOwn(limits, game)) throw new ProfileError('Select PUBG, FACEIT or all games.');
-      return store.update(profiles => {
-        if (game === 'all') delete profiles[key];
-        else if (profiles[key]) {
-          delete profiles[key][game];
-          if (!Object.keys(profiles[key]).length) delete profiles[key];
+      return store.updateEntry(key, entry => {
+        if (game === 'all') entry.value = undefined;
+        else if (entry.value) {
+          delete entry.value[game];
+          if (!Object.keys(entry.value).length) entry.value = undefined;
         }
-        return profiles[key] ?? {};
+        return entry.value ?? {};
       });
     },
   };

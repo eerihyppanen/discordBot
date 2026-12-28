@@ -18,8 +18,8 @@ export const createReminderSystem = (store, {
       throw new Error('Invalid reminder');
     }
     const reminder = { id: randomUUID(), userId, channelId, message, dueAt, attempts: 0 };
-    return store.update((reminders) => {
-      reminders[reminder.id] = reminder;
+    return store.updateEntry(reminder.id, entry => {
+      entry.value = reminder;
       return reminder;
     });
   };
@@ -59,16 +59,16 @@ export const createReminderSystem = (store, {
           await deliver(reminder);
         } catch (error) {
           logger.error(`Could not deliver reminder ${reminder.id}; will retry:`, error);
-          await store.update((pending) => {
-            if (!pending[reminder.id]) return;
-            const attempts = (pending[reminder.id].attempts || 0) + 1;
-            pending[reminder.id].attempts = attempts;
-            pending[reminder.id].nextAttemptAt = now() + Math.min(60000 * 2 ** Math.min(attempts - 1, 6), 3600000);
+          await store.updateEntry(reminder.id, ({ value: pending }) => {
+            if (!pending) return;
+            const attempts = (pending.attempts || 0) + 1;
+            pending.attempts = attempts;
+            pending.nextAttemptAt = now() + Math.min(60000 * 2 ** Math.min(attempts - 1, 6), 3600000);
           });
           continue;
         }
         // A crash between sending and deleting may deliver a reminder again.
-        await store.update((pending) => { delete pending[reminder.id]; });
+        await store.updateEntry(reminder.id, entry => { entry.value = undefined; });
       }
     })().finally(() => { running = undefined; });
     return running;

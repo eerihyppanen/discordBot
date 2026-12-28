@@ -1,7 +1,0 @@
-{
-  "watch": [
-    "src"
-  ],
-  "ext": "js",
-  "exec": "node -r dotenv/config src/app.js"
-}

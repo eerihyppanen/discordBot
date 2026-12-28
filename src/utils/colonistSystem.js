@@ -28,9 +28,12 @@ const getOrCreatePlayer = (players, userId, username) => {
   return players[userId];
 };
 
-const unfinishedReward = async (players, userId) => (await economy.getColonistRewards())
-  .find(receipt => (receipt.userId === userId || receipt.participants?.some(player => player.id === userId)) &&
-    !players[receipt.userId]?.recordedMatches?.[receipt.matchId]);
+const unfinishedReward = async (players, ...userIds) => {
+  const involved = new Set(userIds);
+  return (await economy.getColonistRewards()).find(receipt =>
+    !players[receipt.userId]?.recordedMatches?.[receipt.matchId] &&
+    (involved.has(receipt.userId) || receipt.participants?.some(player => involved.has(player.id))));
+};
 
 const stageWin = (players, userId, username, now = Date.now()) => {
   const player = getOrCreatePlayer(players, userId, username);
@@ -56,12 +59,13 @@ export const recordWinWithRewards = async (userId, username, { matchId, confirme
   if (!guildId || !confirmedBy || confirmedBy === userId) {
     throw new ColonistError('A different server moderator must confirm the winner.');
   }
-  const outcome = await store.update(async (players) => {
+  const outcome = await store.update(async (players, discard) => {
     const previous = await economy.getColonistReward(key);
     if (previous && (previous.userId !== userId || previous.guildId !== guildId)) {
       throw new ColonistError('This match has already been recorded.');
     }
     if (players[userId]?.recordedMatches?.[key]) {
+      discard();
       return {
         alreadyRecorded: true, result: players[userId],
         xpResult: await getUserLevel(userId), newBalance: (await economy.getBalance(userId)).coins,
@@ -123,7 +127,7 @@ export const recordGameResult = async ({ id, guildId, players: participants, win
     throw new ColonistError('Invalid game result.');
   }
   const key = `game:${id}`;
-  const outcome = await store.update(async (players) => {
+  const outcome = await store.update(async (players, discard) => {
     const previous = await economy.getColonistReward(key);
     if (previous && (previous.source !== 'discord-game' || previous.userId !== winnerId || previous.guildId !== guildId ||
         previous.participants.map(player => player.id).sort().join(',') !== participants.map(player => player.id).sort().join(','))) {
@@ -132,8 +136,8 @@ export const recordGameResult = async ({ id, guildId, players: participants, win
     const alreadyRecorded = Boolean(players[winnerId]?.recordedMatches?.[key]);
     let receipt = previous;
     if (!receipt) {
-      for (const participant of participants) {
-        if (await unfinishedReward(players, participant.id)) throw new ColonistError('Finish the previous pending game before recording another result.');
+      if (await unfinishedReward(players, ...participants.map(player => player.id))) {
+        throw new ColonistError('Finish the previous pending game before recording another result.');
       }
       const winner = participants.find(player => player.id === winnerId);
       const oldStats = getOrCreatePlayer(players, winnerId, winner.username);
@@ -170,6 +174,7 @@ export const recordGameResult = async ({ id, guildId, players: participants, win
       await flushLevelingData();
       for (const participant of receipt.participants) (players[participant.id].recordedMatches ??= {})[key] = true;
     } else {
+      discard();
       newBalance = (await economy.getBalance(winnerId)).coins;
     }
     return { winnerId, rewarded: receipt.rewarded, xpReward: receipt.xpReward, coinReward: receipt.coinReward, newBalance, alreadyRecorded };
@@ -210,7 +215,7 @@ const withWinRate = (player) => ({
 });
 
 export const getPlayerStats = async (userId) => {
-  const player = (await store.read())[userId];
+  const player = await store.readEntry(userId);
   return player ? withWinRate(player) : null;
 };
 

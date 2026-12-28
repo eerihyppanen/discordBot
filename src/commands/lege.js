@@ -58,16 +58,15 @@ const command = {
         : 'There are no legendary skins to undo.');
     }
 
-    const skinData = await skins.read();
     switch (subcommand) {
       case 'count':
-        await handleShowCount(interaction, skinData);
+        await handleShowCount(interaction);
         break;
       case 'list':
-        await handleListSkins(interaction, skinData, userId);
+        await interaction.editReply(renderSkinList(interaction.user, await skins.get(userId)));
         break;
       case 'leaderboard':
-        await handleLeaderboard(interaction, skinData);
+        await handleLeaderboard(interaction, await skins.read());
         break;
     }
   },
@@ -107,11 +106,9 @@ const handleAddSkin = async (interaction, userId) => {
 };
 
 // Handle showing count
-const handleShowCount = async (interaction, skinData) => {
+const handleShowCount = async interaction => {
   const targetUser = interaction.options.getUser('user') || interaction.user;
-  const targetId = targetUser.id;
-  
-  const userData = skinData[targetId] || emptyCollection();
+  const userData = await skins.get(targetUser.id) || emptyCollection();
   const lastUnbox = userData.lastUnbox ? `<t:${Math.floor(userData.lastUnbox / 1000)}:R>` : 'Never';
   
   const embed = new EmbedBuilder()
@@ -128,10 +125,6 @@ const handleShowCount = async (interaction, skinData) => {
   
   await interaction.editReply({ embeds: [embed] });
 };
-
-// Handle listing all skins
-const handleListSkins = (interaction, skinData, userId) =>
-  interaction.editReply(renderSkinList(interaction.user, skinData[userId]));
 
 // Handle leaderboard
 const handleLeaderboard = async (interaction, skinData) => {

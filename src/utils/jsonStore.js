@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 export const dataFile = (name) => path.resolve(process.env.DATA_DIR || 'data', name);
 
@@ -38,8 +39,8 @@ export const createJsonStore = (file, { saveDelayMs = 0, logger = console } = {}
   const write = async (value) => {
     await fs.mkdir(path.dirname(file), { recursive: true });
     const temporary = `${file}.${randomUUID()}.tmp`;
+    const handle = await fs.open(temporary, 'wx', 0o600);
     try {
-      const handle = await fs.open(temporary, 'wx', 0o600);
       try {
         await handle.writeFile(JSON.stringify(value, null, 2), 'utf8');
         await handle.sync();
@@ -47,8 +48,9 @@ export const createJsonStore = (file, { saveDelayMs = 0, logger = console } = {}
         await handle.close();
       }
       await fs.rename(temporary, file);
-    } finally {
+    } catch (error) {
       await fs.rm(temporary, { force: true });
+      throw error;
     }
   };
 
@@ -72,8 +74,41 @@ export const createJsonStore = (file, { saveDelayMs = 0, logger = console } = {}
     dirty = false;
   });
 
+  const entryValue = key => Object.hasOwn(data, key) ? data[key] : undefined;
+  const commit = async next => {
+    if (saveDelayMs > 0) {
+      dirty = true;
+      scheduleSave();
+    } else {
+      // Immediate writes must succeed before the new state becomes visible.
+      await write(next);
+    }
+    data = next;
+  };
+
   return {
     initialize: () => enqueue(load),
+    readEntry: key => enqueue(async () => {
+      await load();
+      return structuredClone(entryValue(key));
+    }),
+    // Mutate an isolated record, assign entry.value to create it or clear it
+    // with undefined. The queue also covers asynchronous reward callbacks.
+    updateEntry: (key, mutate) => enqueue(async () => {
+      await load();
+      const previous = entryValue(key);
+      const entry = { value: structuredClone(previous) };
+      const result = structuredClone(await mutate(entry));
+      if (isDeepStrictEqual(previous, entry.value)) return result;
+
+      // Detach any references retained by the caller before publishing.
+      const value = structuredClone(entry.value);
+      const next = saveDelayMs > 0 ? data : { ...data };
+      if (value === undefined) delete next[key];
+      else Object.defineProperty(next, key, { value, enumerable: true, writable: true, configurable: true });
+      await commit(next);
+      return result;
+    }),
     read: () => enqueue(async () => {
       await load();
       return structuredClone(data);
@@ -81,17 +116,13 @@ export const createJsonStore = (file, { saveDelayMs = 0, logger = console } = {}
     update: (mutate) => enqueue(async () => {
       await load();
       const next = structuredClone(data);
-      const result = await mutate(next);
-      if (saveDelayMs > 0) {
-        data = next;
-        dirty = true;
-        scheduleSave();
-      } else {
-        // Publish the new state only after its on-disk replacement succeeds.
-        await write(next);
-        data = next;
-      }
-      return structuredClone(result);
+      // Multi-record operations can identify a replay without comparing
+      // the entire file. Discarding this draft preserves any pending flush.
+      let discarded = false;
+      const discard = () => { discarded = true; };
+      const result = structuredClone(await mutate(next, discard));
+      if (!discarded) await commit(next);
+      return result;
     }),
     flush,
   };

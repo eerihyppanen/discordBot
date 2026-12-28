@@ -116,3 +116,21 @@ test('win XP increases at each three-win streak step while coins keep their exis
   }
   assert.equal((await getUserLevel('901')).xp, 850);
 });
+
+test('a roster shares one pending reward history check across all players', async t => {
+  const history = t.mock.method(economy, 'getColonistRewards');
+  const value = game('one-history-read', '95');
+  await record(value);
+  assert.equal(history.mock.callCount(), 1);
+});
+
+test('replaying a saved game or manual win does not rewrite files', async t => {
+  const value = game('durable-final', '96');
+  const approval = { matchId: 'manual-durable', confirmedBy: 'moderator', guildId: 'guild' };
+  await record(value);
+  await colonist.recordWinWithRewards('971', 'Manual', approval);
+  const open = t.mock.method(fs, 'open');
+  assert.equal((await record(value)).alreadyRecorded, true);
+  assert.equal((await colonist.recordWinWithRewards('971', 'Manual', approval)).alreadyRecorded, true);
+  assert.equal(open.mock.callCount(), 0);
+});

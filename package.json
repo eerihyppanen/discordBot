@@ -6,7 +6,7 @@
   "scripts": {
     "build": "rm -rf build && esbuild src/*.js src/**/*.js --platform=node --format=esm --outdir=build --outbase=src",
     "start": "npm run build && node -r dotenv/config build/app.js",
-    "dev": "nodemon",
+    "dev": "node --watch -r dotenv/config src/app.js",
     "prod": "node build/app.js",
     "test": "node --test tests/*.test.js",
     "deploy-commands": "node deploy-commands.mjs"
@@ -20,12 +20,11 @@
   "author": "Shubham Jaiswal <@shubhamjaiswal27>",
   "license": "MIT",
   "dependencies": {
-    "discord.js": "^14.27.0"
+    "discord.js": "^14.29.0"
   },
   "devDependencies": {
-    "dotenv": "^16.0.2",
-    "esbuild": "^0.28.2",
-    "nodemon": "^3.1.9"
+    "dotenv": "^16.6.1",
+    "esbuild": "^0.28.2"
   },
   "engines": {
     "node": ">=24 <25"
