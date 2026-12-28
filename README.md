@@ -28,10 +28,12 @@ Keep credentials out of Git and do not share `.env`.
 ```sh
 npm test                 # local regression suite, no live API keys needed
 npm run build            # compile source into build/
-npm run dev              # reload source changes with nodemon and load .env
+npm run dev              # reload imported files with Node watch mode and load .env
 npm start                # build, load .env and connect the bot
 npm run prod             # run an existing build using injected variables
 ```
+
+Restart `npm run dev` after adding new command or event files so they are discovered.
 
 The devcontainer uses Node 24 and runs `npm ci`. It copies `.env-sample` only when
 `.env` is absent, so reopening a checkout preserves local configuration.
@@ -39,8 +41,9 @@ The devcontainer uses Node 24 and runs `npm ci`. It copies `.env-sample` only wh
 ## Discord configuration and command registration
 
 Create a Discord application and bot, and invite it with the `bot` and
-`applications.commands` scopes. Enable Server Members and Message Content intents
-for welcomes and message XP. Grant the channels used by the bot Send Messages and
+`applications.commands` scopes. Enable the Server Members intent for welcomes.
+Message XP uses author and server metadata, so Message Content can stay disabled.
+Grant the channels used by the bot Send Messages and
 Embed Links; level role management also requires Manage Roles and a suitable bot
 role position.
 
@@ -268,7 +271,10 @@ are retained, with cooldown and reward-receipt fields added as needed. Data file
 `pubgManualStats.json`, `playerProfiles.json`, `colonistWins.json`, `colonistGames.json`,
 `pubgSkins.json`, and `reminders.json`.
 
-Run **one bot process per data directory**; update queues are process-local.
+Run **one bot process per data directory**. Update queues are process-local.
+Single-record operations such as message XP copy only the affected record.
+Unchanged records, including XP cooldown hits and repeated daily claims, skip
+saving. Each actual save still replaces the entire corresponding JSON file.
 Writes use temporary files and atomic replacement. Malformed or unreadable JSON
 is reported rather than silently resetting users. Economy, skin changes, and
 reminders, profile changes, and manual PUBG totals are saved before confirmation. Colonist game results save every participant’s

@@ -65,3 +65,47 @@ test('batched data is flushed explicitly and reads cannot mutate the cache', asy
   await store.flush();
   assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).user.xp, 15);
 });
+
+test('entry updates share the full-store queue and isolate drafts, results and reads', async t => {
+  const { store, file } = await fixture(t, { saveDelayMs: 300000 });
+  await store.update(data => { data.one = { nested: { xp: 1 } }; });
+  let draft;
+  const [result, snapshot] = await Promise.all([
+    store.updateEntry('one', async entry => {
+      draft = entry.value;
+      await Promise.resolve();
+      draft.nested.xp++;
+      return draft;
+    }),
+    store.read(),
+    store.update(data => { data.two = { xp: 3 }; }),
+  ]);
+  assert.equal(snapshot.one.nested.xp, 2);
+  draft.nested.xp = 10;
+  result.nested.xp = 11;
+  (await store.readEntry('one')).nested.xp = 12;
+  await assert.rejects(store.updateEntry('one', entry => {
+    entry.value.nested.xp++;
+    throw new Error('cancel');
+  }), /cancel/);
+  await store.flush();
+  assert.deepEqual(JSON.parse(await fs.readFile(file)), { one: { nested: { xp: 2 } }, two: { xp: 3 } });
+});
+
+test('entry reads and updates never clone unrelated records', async t => {
+  const { store } = await fixture(t, { saveDelayMs: 300000 });
+  await store.update(data => { data.other = { xp: 100 }; });
+  const clone = t.mock.method(globalThis, 'structuredClone');
+  await store.updateEntry('user', entry => { entry.value = { xp: 20 }; });
+  assert.equal((await store.readEntry('user')).xp, 20);
+  assert.ok(!clone.mock.calls.some(call => call.arguments[0]?.other));
+});
+
+test('rejected daily claims and unchanged wallet operations skip disk writes', async t => {
+  const { economy } = await fixture(t);
+  await economy.claimDaily('player', { reward: 200 });
+  const open = t.mock.method(fs, 'open');
+  assert.equal((await economy.claimDaily('player')).claimed, false);
+  assert.equal(await economy.updateUser('player', () => false), false);
+  assert.equal(open.mock.callCount(), 0);
+});

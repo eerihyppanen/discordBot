@@ -17,23 +17,21 @@ const inventoryFor = user => {
 
 export const createEconomySystem = (store) => {
   const findReward = (users, matchId) => Object.values(users)
-    .map(user => user.colonistRewards?.[matchId]).find(Boolean);
-  const updateUser = (userId, mutate) => store.update((economy) => {
-    economy[userId] ??= { coins: 100, bank: 0, lastDaily: 0 };
-    return mutate(economy[userId]);
-  });
+    .find(user => user.colonistRewards?.[matchId])?.colonistRewards[matchId];
+  const updateUser = (userId, mutate) => store.updateEntry(userId, entry =>
+    mutate(entry.value ??= { coins: 100, bank: 0, lastDaily: 0 }));
 
   return {
     initialize: store.initialize,
     flush: store.flush,
     updateUser,
     getBalance: async (userId) => {
-      const users = await store.read();
-      return users[userId] || updateUser(userId, (user) => ({ ...user }));
+      const user = await store.readEntry(userId);
+      return user || updateUser(userId, user => user);
     },
     getCosmetics: async userId => {
       cosmeticUser(userId);
-      return inventoryFor((await store.read())[userId]);
+      return inventoryFor(await store.readEntry(userId));
     },
     buyCosmetic: async (userId, itemId) => {
       cosmeticUser(userId);
@@ -76,14 +74,16 @@ export const createEconomySystem = (store) => {
     getColonistReward: async (matchId) => findReward(await store.read(), matchId),
     getColonistRewards: async () => Object.values(await store.read())
       .flatMap(user => Object.values(user.colonistRewards || {})),
-    grantColonistReward: (receipt) => store.update(users => {
+    grantColonistReward: (receipt) => store.update((users, discard) => {
       const previous = findReward(users, receipt.matchId);
       if (previous && previous.userId !== receipt.userId) throw new Error('This match already has a different winner.');
-      const user = users[receipt.userId] ??= { coins: 100, bank: 0, lastDaily: 0 };
-      if (!previous) {
-        user.coins += receipt.coinReward;
-        (user.colonistRewards ??= {})[receipt.matchId] = receipt;
+      if (previous) {
+        discard();
+        return users[receipt.userId].coins;
       }
+      const user = users[receipt.userId] ??= { coins: 100, bank: 0, lastDaily: 0 };
+      user.coins += receipt.coinReward;
+      (user.colonistRewards ??= {})[receipt.matchId] = receipt;
       return user.coins;
     }),
     claimDaily: (userId, { now = Date.now(), reward = Math.floor(Math.random() * 500) + 100 } = {}) =>

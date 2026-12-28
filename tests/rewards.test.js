@@ -173,3 +173,18 @@ test('dice pays a net 0.8x on wins and loses the stake on all other outcomes inc
   assert.equal(wins, 15);
   assert.equal((await economy.getBalance('dice')).coins, 9100);
 });
+
+test('cooldown hits and duplicate XP receipts leave a clean store clean', async t => {
+  await addMessageXP('quiet', 100000);
+  await addXP('quiet', 50, { rewardId: 'already-paid' });
+  await flushLevelingData();
+  const open = t.mock.method(fs, 'open');
+  assert.equal((await addMessageXP('quiet', 100001)).awarded, false);
+  let retried = false;
+  const result = await addXP('quiet', 50, { rewardId: 'already-paid', beforeCommit: () => { retried = true; } });
+  assert.equal(retried, true);
+  assert.equal(result.awarded, false);
+  assert.equal(result.xp, 80);
+  await flushLevelingData();
+  assert.equal(open.mock.callCount(), 0);
+});

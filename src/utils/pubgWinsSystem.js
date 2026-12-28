@@ -49,16 +49,18 @@ export const createPubgWinsSystem = (file, { saveDelayMs = 5 * 60 * 1000 } = {})
           !Number.isSafeInteger(totalMatches) || totalMatches < 1 || wins > totalMatches ||
           !Number.isFinite(winRate) || winRate < 0 || winRate > 100) throw new Error('Invalid PUBG statistics');
       await initialize();
-      return store.update(players => {
-        const key = playerKey(username, platform);
-        players[key] = {
+      return store.updateEntry(playerKey(username, platform), entry => {
+        entry.value = {
           username: username.trim(), platform, region: platform, wins, totalMatches, winRate,
           lastUpdated: new Date().toISOString(),
         };
-        return players[key];
+        return entry.value;
       });
     },
-    getPlayerWins: async (username, platform) => (await read())[playerKey(username, platform)] || null,
+    getPlayerWins: async (username, platform) => {
+      await initialize();
+      return await store.readEntry(playerKey(username, platform)) || null;
+    },
     getTopPlayers: async (limit = 10) => Object.values(await read()).sort((a, b) => b.wins - a.wins).slice(0, limit),
     getAllPlayers: async () => Object.values(await read()),
   };

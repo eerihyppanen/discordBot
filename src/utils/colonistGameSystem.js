@@ -8,8 +8,7 @@ const validPlayer = player => {
     throw new ColonistError('Only human server members can join a game.');
   }
 };
-const checked = (games, id, context) => {
-  const game = games[id];
+const checked = (game, context) => {
   if (!game) throw new ColonistError('Game not found. Open it with /colonist game.');
   if (context && (game.guildId !== context.guildId || game.channelId !== context.channelId)) {
     throw new ColonistError('Use the game in its original server and channel.');
@@ -24,13 +23,14 @@ const mayClaim = (game, userId) => {
 
 export const createColonistGameSystem = (store, { recordResult = recordGameResult, now = Date.now } = {}) => {
   const activeIn = (games, userId) => Object.values(games).find(game => unfinished(game) && game.players.some(player => player.id === userId));
-  const get = async (id, context) => checked(await store.read(), id, context);
+  const get = async (id, context) => checked(await store.readEntry(id), context);
+  // Creating and joining still need a cross-game roster check in the same transaction.
+  const updateGame = (id, context, mutate) => store.updateEntry(id, entry => mutate(checked(entry.value, context)));
   const finish = async id => {
     const game = await get(id);
     if (game.status === 'completed') return game;
     const result = await recordResult({ id: game.id, guildId: game.guildId, players: game.players, winnerId: game.winnerId, finishedAt: game.finishedAt });
-    return store.update(games => {
-      const current = checked(games, id);
+    return updateGame(id, undefined, current => {
       if (current.status !== 'completed') {
         current.result = result;
         current.status = 'completed';
@@ -46,17 +46,19 @@ export const createColonistGameSystem = (store, { recordResult = recordGameResul
     flush: store.flush,
     get,
     activeFor: async userId => activeIn(await store.read(), userId) || null,
-    create: ({ guildId, channelId, creator, id = randomUUID() }) => store.update(games => {
+    create: ({ guildId, channelId, creator, id = randomUUID() }) => store.update((games, discard) => {
       validPlayer(creator);
       if (!guildId || !channelId || !/^[a-z0-9_-]{6,100}$/i.test(id)) throw new ColonistError('Create a game in a server channel.');
       if (games[id]) {
-        const game = checked(games, id, { guildId, channelId });
+        const game = checked(games[id], { guildId, channelId });
         if (game.creatorId !== creator.id) throw new ColonistError('This game belongs to another creator.');
+        discard();
         return game;
       }
       const active = activeIn(games, creator.id);
       if (active) {
-        checked(games, active.id, { guildId, channelId });
+        checked(active, { guildId, channelId });
+        discard();
         return active;
       }
       return games[id] = {
@@ -65,30 +67,30 @@ export const createColonistGameSystem = (store, { recordResult = recordGameResul
         status: 'lobby', createdAt: now(), messageId: null,
       };
     }),
-    attachMessage: (id, messageId, context) => store.update(games => {
-      const game = checked(games, id, context);
+    attachMessage: (id, messageId, context) => updateGame(id, context, game => {
       game.messageId = messageId;
       return game;
     }),
-    join: (id, player, context) => store.update(games => {
+    join: (id, player, context) => store.update((games, discard) => {
       validPlayer(player);
-      const game = checked(games, id, context);
+      const game = checked(games[id], context);
       if (game.status !== 'lobby') throw new ColonistError('Players can join only while the game is in the lobby.');
-      if (game.players.some(member => member.id === player.id)) return game;
+      if (game.players.some(member => member.id === player.id)) {
+        discard();
+        return game;
+      }
       if (activeIn(games, player.id)) throw new ColonistError('You are already in another unfinished game.');
       if (game.players.length >= 8) throw new ColonistError('This game already has eight players.');
       game.players.push({ id: player.id, username: player.username });
       return game;
     }),
-    leave: (id, userId, context) => store.update(games => {
-      const game = checked(games, id, context);
+    leave: (id, userId, context) => updateGame(id, context, game => {
       if (game.status !== 'lobby') throw new ColonistError('Players can leave only while the game is in the lobby.');
       if (game.creatorId === userId) throw new ColonistError('The creator must cancel the game instead of leaving.');
       game.players = game.players.filter(player => player.id !== userId);
       return game;
     }),
-    start: (id, userId, context) => store.update(games => {
-      const game = checked(games, id, context);
+    start: (id, userId, context) => updateGame(id, context, game => {
       if (game.creatorId !== userId) throw new ColonistError('Only the creator can start the game.');
       if (game.status === 'playing') return game;
       if (game.status !== 'lobby') throw new ColonistError('This game is no longer in the lobby.');
@@ -97,8 +99,7 @@ export const createColonistGameSystem = (store, { recordResult = recordGameResul
       game.startedAt = now();
       return game;
     }),
-    cancel: (id, userId, context, { isModerator = false } = {}) => store.update(games => {
-      const game = checked(games, id);
+    cancel: (id, userId, context, { isModerator = false } = {}) => updateGame(id, undefined, game => {
       if (!context?.guildId || game.guildId !== context.guildId) throw new ColonistError('Cancel the game in its original server.');
       if (game.creatorId !== userId && !isModerator) throw new ColonistError('Only the creator or a moderator with Manage Server can cancel the game.');
       if (game.status === 'recording' || game.status === 'completed') throw new ColonistError('A recording or completed game cannot be cancelled.');
@@ -111,8 +112,7 @@ export const createColonistGameSystem = (store, { recordResult = recordGameResul
       return game;
     },
     confirm: async (id, userId, context) => {
-      const reserved = await store.update(games => {
-        const game = checked(games, id, context);
+      const reserved = await updateGame(id, context, game => {
         mayClaim(game, userId);
         if (game.status === 'playing') {
           game.status = 'recording';

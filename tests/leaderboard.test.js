@@ -134,3 +134,29 @@ test('leaderboard limits results and returned snapshots cannot modify cached XP'
     assert.equal((await getUserLevel('middle')).xp, 650);
   });
 });
+
+test('parallel username requests keep ranking order and tolerate one missing member', async () => {
+  const top = await getLevelLeaderboard();
+  const started = [];
+  let response;
+  const { promise, resolve } = Promise.withResolvers();
+  const request = leaderboard.execute({
+    deferReply: async () => {},
+    editReply: async value => { response = value; },
+    client: { users: { fetch: async id => {
+      started.push(id);
+      if (id === top[0][0]) await promise;
+      if (id === top[1][0]) throw new Error('Missing member');
+      return { username: id };
+    } } },
+  });
+  await new Promise(done => setImmediate(done));
+  const inFlight = [...started];
+  resolve();
+  await request;
+  assert.deepEqual(inFlight, top.map(([id]) => id));
+  const lines = response.embeds[0].toJSON().description.split('\n');
+  assert.ok(lines[0].includes(top[0][0]));
+  assert.match(lines[1], /Unknown User/);
+  assert.ok(lines[2].includes(top[2][0]));
+});

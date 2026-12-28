@@ -14,7 +14,8 @@ export const renderSkinList = (user, collection = emptyCollection(), requestedPa
   const pages = Math.ceil(collection.skins.length / perPage);
   const page = Math.max(0, Math.min(requestedPage, pages - 1));
   const offset = page * perPage;
-  const entries = collection.skins.slice().reverse().slice(offset, offset + perPage);
+  const end = collection.skins.length - offset;
+  const entries = collection.skins.slice(Math.max(0, end - perPage), end).reverse();
   const description = entries.map((skin, index) =>
     `**${collection.skins.length - offset - index}.** ${displaySkinName(skin.name)} - <t:${Math.floor(skin.unboxedAt / 1000)}:d>`
   ).join('\n');
@@ -39,6 +40,6 @@ export const handleSkinButton = async (interaction) => {
     return interaction.reply({ content: 'Only the person who opened this collection can use its navigation buttons.', flags: MessageFlags.Ephemeral });
   }
   await interaction.deferUpdate();
-  const collection = (await skins.read())[match[1]] || emptyCollection();
+  const collection = await skins.get(match[1]) || emptyCollection();
   return interaction.editReply(renderSkinList(interaction.user, collection, Number(match[2])));
 };

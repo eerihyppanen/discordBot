@@ -15,10 +15,11 @@ export const createSkinSystem = (store) => ({
   initialize: store.initialize,
   flush: store.flush,
   read: store.read,
+  get: store.readEntry,
   add: async (userId, name) => {
     const validated = validateSkinName(name);
-    return store.update((collections) => {
-      const userData = collections[userId] ??= emptyCollection();
+    return store.updateEntry(userId, entry => {
+      const userData = entry.value ??= emptyCollection();
       const skinName = validated || `Legendary Skin #${userData.totalLegendary + 1}`;
       const unboxedAt = Date.now();
       userData.totalLegendary += 1;
@@ -27,8 +28,8 @@ export const createSkinSystem = (store) => ({
       return { skinName, userData };
     });
   },
-  undo: (userId) => store.update((collections) => {
-    const userData = collections[userId];
+  undo: (userId) => store.updateEntry(userId, entry => {
+    const userData = entry.value;
     if (!userData?.skins.length) return null;
     const skin = userData.skins.pop();
     userData.totalLegendary = Math.max(0, userData.totalLegendary - 1);
